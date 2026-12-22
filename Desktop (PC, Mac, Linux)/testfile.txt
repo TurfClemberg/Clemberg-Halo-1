@@ -1,0 +1,5 @@
+Hello There!
+I am Ankush Halder, and I've been developing this OS!
+It's a custom made, self built one, which has a professional (though quite simple) opearating function
+and can format text quite easily!
+We wish ourselves the best of luck!

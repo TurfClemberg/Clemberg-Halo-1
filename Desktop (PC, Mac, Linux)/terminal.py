@@ -19,6 +19,10 @@ class ClembergCoreApp:
         
         self.drag_start_x = 0
         self.drag_start_y = 0
+        self.is_fullscreen = True
+        self.prev_dir = os.getcwd()
+        self.in_ec = False
+        self.ec_file = None
         
         self.terminal_font = font.Font(family="Courier", size=13, weight="bold")
         self.logo_font = font.Font(family="Courier", size=48, weight="bold")
@@ -98,12 +102,69 @@ class ClembergCoreApp:
             pady=15,
             state="disabled"
         )
+
+        # --- BUILT-IN EC (EDIT CONTENTS) TUI FRAME (HIDDEN UNTIL CALLED) ---
+        self.ec_frame = tk.Frame(self.center_container, bg="black")
+        
+        self.ec_header = tk.Label(
+            self.ec_frame,
+            text="  CLEMBERG EC v1.0",
+            bg="#002FB3",
+            fg="white",
+            font=self.terminal_font,
+            anchor="w",
+            padx=10,
+            pady=4
+        )
+        self.ec_header.pack(side="top", fill="x")
+        
+        self.ec_editor = tk.Text(
+            self.ec_frame,
+            bg="black",
+            fg="white",
+            insertbackground="#00E5FF",
+            font=self.terminal_font,
+            bd=0,
+            highlightthickness=0,
+            padx=15,
+            pady=12,
+            undo=True
+        )
+        self.ec_editor.pack(expand=True, fill="both")
+        
+        self.ec_status = tk.Label(
+            self.ec_frame,
+            text="  [Ready]",
+            bg="black",
+            fg="#11FF00",
+            font=self.terminal_font,
+            anchor="w",
+            padx=10,
+            pady=2
+        )
+        self.ec_status.pack(side="bottom", fill="x")
+        
+        self.ec_bar = tk.Frame(self.ec_frame, bg="#002FB3", padx=10, pady=4)
+        self.ec_bar.pack(side="bottom", fill="x")
+        
+        tk.Label(
+            self.ec_bar,
+            text="^S Save (Write Out)    ^X Exit    ^Z Undo    ^Y Redo",
+            bg="#002FB3",
+            fg="white",
+            font=self.terminal_font
+        ).pack(side="left")
+        
+        self.ec_editor.bind("<Control-s>", self.ec_save)
+        self.ec_editor.bind("<Control-S>", self.ec_save)
+        self.ec_editor.bind("<Control-x>", self.ec_exit)
+        self.ec_editor.bind("<Control-X>", self.ec_exit)
         
         self.root.update()
         self.draw_vector_logo()
         
         self.entry.bind("<Return>", self.route_input)
-        self.root.bind("<Escape>", lambda e: self.root.destroy())
+        self.root.bind("<Escape>", self.handle_escape)
         
         self.COMMAND_MAP = {
             "list contents":        self.cmd_list_contents,
@@ -112,9 +173,13 @@ class ClembergCoreApp:
             "remove":               self.cmd_purge_sector,
             "print working area":   self.cmd_print_working_area,
             "change working area":  self.cmd_change_working_area,
+            "show contents":        self.cmd_show_contents,
+            "edit contents":        self.cmd_edit_contents,
             "lock":                 self.cmd_lock,
             "unlock":               self.cmd_unlock,
             "clear":                self.cmd_clear_screen,
+            "toggle":               self.cmd_toggle_mode,
+            "help":                 self.cmd_help,
             
             "lc":                   self.cmd_list_contents,
             "mkfol":                self.cmd_make_folder,
@@ -122,16 +187,93 @@ class ClembergCoreApp:
             "rm":                   self.cmd_purge_sector,
             "pwa":                  self.cmd_print_working_area,
             "cwa":                  self.cmd_change_working_area,
+            "sc":                   self.cmd_show_contents,
+            "ec":                   self.cmd_edit_contents,
             "lk":                   self.cmd_lock,
             "unlk":                 self.cmd_unlock,
-            "cls":                  self.cmd_clear_screen
+            "cls":                  self.cmd_clear_screen,
+            "h":                    self.cmd_help
+        }
+
+        self.HELP_DOCS = {
+            "list contents": {
+                "aliases": "lc",
+                "syntax": "list contents | lc",
+                "desc": "Lists all files and folders in the current directory."
+            },
+            "make folder": {
+                "aliases": "mkfol",
+                "syntax": "make folder <name> | mkfol <name>",
+                "desc": "Creates a new directory in the current working area."
+            },
+            "make file": {
+                "aliases": "mkfil",
+                "syntax": "make file <name.ext> | mkfil <name.ext>",
+                "desc": "Creates a new empty file on disk."
+            },
+            "remove": {
+                "aliases": "rm",
+                "syntax": "remove <name> | rm <name>",
+                "desc": "Deletes a file or an empty directory."
+            },
+            "print working area": {
+                "aliases": "pwa",
+                "syntax": "print working area | pwa",
+                "desc": "Displays the full path of the active directory."
+            },
+            "change working area": {
+                "aliases": "cwa",
+                "syntax": "cwa <path | .. | ->",
+                "desc": "Changes directory. Supports spaces and '-' to go back."
+            },
+            "show contents": {
+                "aliases": "sc",
+                "syntax": "show contents <file> | sc <file>",
+                "desc": "Displays the text contents of a file inside the terminal."
+            },
+            "edit contents": {
+                "aliases": "ec",
+                "syntax": "edit contents <file> | ec <file>",
+                "desc": "Opens the built-in TUI text editor (Ctrl+S save, Ctrl+X exit)."
+            },
+            "lock": {
+                "aliases": "lk",
+                "syntax": "lock | lk",
+                "desc": "Simulates wrapping data inside a five-part JWE container."
+            },
+            "unlock": {
+                "aliases": "unlk",
+                "syntax": "unlock | unlk",
+                "desc": "Simulates verifying and decrypting a JWE container."
+            },
+            "clear": {
+                "aliases": "cls",
+                "syntax": "clear | cls",
+                "desc": "Clears all text from the terminal output viewport."
+            },
+            "toggle": {
+                "aliases": "none",
+                "syntax": "toggle",
+                "desc": "Switches between borderless fullscreen and windowed mode (900x600)."
+            },
+            "help": {
+                "aliases": "h",
+                "syntax": "help [command] | h [command]",
+                "desc": "Lists all commands or shows syntax/details for a specific command."
+            }
         }
         
         self.is_boot_state = True
         self.update_live_clock()
 
+    def handle_escape(self, event=None):
+        if self.in_ec:
+            self.ec_exit()
+        else:
+            self.root.destroy()
+
     def draw_vector_logo(self):
-        """Draws a clean, solid turquoise rectangle layout block with white typography centered inside."""
+        """Draws a clean, solid cobalt blue rectangle layout block with white typography centered inside."""
         cw = self.logo_canvas.winfo_width()
         ch = self.logo_canvas.winfo_height()
         
@@ -146,7 +288,6 @@ class ClembergCoreApp:
         x2 = cx + (box_width // 2)
         y2 = cy + (box_height // 2)
         
-        # Render the clean turquoise solid background container block
         self.logo_canvas.create_rectangle(
             x1, y1, x2, y2, 
             fill="#0339ff", 
@@ -154,7 +295,6 @@ class ClembergCoreApp:
             width=0
         )
         
-        # Render the stark white text strings stacked centered inside the bounding box
         self.logo_canvas.create_text(
             cx, cy - 25, 
             text="Clemberg", 
@@ -184,10 +324,14 @@ class ClembergCoreApp:
         self.root.after(1000, self.update_live_clock)
 
     def start_window_drag(self, event):
+        if not self.is_fullscreen:
+            return
         self.drag_start_x = event.x
         self.drag_start_y = event.y
 
     def execute_window_drag(self, event):
+        if not self.is_fullscreen:
+            return
         delta_x = event.x - self.drag_start_x
         delta_y = event.y - self.drag_start_y
         new_x = self.root.winfo_x() + delta_x
@@ -203,6 +347,9 @@ class ClembergCoreApp:
         self.output_zone.config(state="disabled")
 
     def route_input(self, event):
+        if self.in_ec:
+            return
+
         raw_string = self.entry.get()
         self.entry.delete(0, tk.END)
         
@@ -215,6 +362,12 @@ class ClembergCoreApp:
             
         self.print_log_line(f"> {raw_string}", "white")
         
+        if len(words) >= 3:
+            three_word_test = f"{words[0]} {words[1]} {words[2]}".lower()
+            if three_word_test in self.COMMAND_MAP:
+                self.COMMAND_MAP[three_word_test](words[3:])
+                return
+
         if len(words) >= 2:
             two_word_test = f"{words[0]} {words[1]}".lower()
             if two_word_test in self.COMMAND_MAP:
@@ -225,7 +378,40 @@ class ClembergCoreApp:
         if one_word_test in self.COMMAND_MAP:
             self.COMMAND_MAP[one_word_test](words[1:])
         else:
-            self.print_log_line(f"[-] Input matrix unmapped: '{words[0]}'", "#00E5FF")
+            self.print_log_line(f"[-] Input matrix unmapped: '{words[0]}'. Type 'help' for commands.", "#FF0000")
+
+    def cmd_help(self, args):
+        if not args:
+            self.print_log_line("[HELP] Available Commands:", "#00E5FF")
+            self.print_log_line(f"    {'COMMAND (ALIAS)':<28} {'SYNTAX':<36} {'DESCRIPTION'}", "#00E5FF")
+            self.print_log_line(f"    {'-'*95}", "#002FB3")
+            for cmd, info in self.HELP_DOCS.items():
+                label = f"{cmd} ({info['aliases']})" if info['aliases'] != "none" else cmd
+                self.print_log_line(f"    {label:<28} {info['syntax']:<36} {info['desc']}", "white")
+            self.print_log_line("[TIP] Type 'help <command>' for details on a specific command.", "#00E5FF")
+            return
+
+        query = " ".join(args).lower()
+        target_cmd = None
+
+        if query in self.HELP_DOCS:
+            target_cmd = query
+        elif query in self.COMMAND_MAP:
+            func = self.COMMAND_MAP[query]
+            for name, mapped_func in self.COMMAND_MAP.items():
+                if mapped_func == func and name in self.HELP_DOCS:
+                    target_cmd = name
+                    break
+
+        if target_cmd:
+            info = self.HELP_DOCS[target_cmd]
+            self.print_log_line(f"[HELP] {target_cmd.upper()}", "#00E5FF")
+            self.print_log_line(f"    {'-'*50}", "#002FB3")
+            self.print_log_line(f"    Alias(es):   {info['aliases']}", "white")
+            self.print_log_line(f"    Syntax:      {info['syntax']}", "white")
+            self.print_log_line(f"    Description: {info['desc']}", "white")
+        else:
+            self.print_log_line(f"[-] No help entry found for '{query}'. Type 'help' to see all commands.", "#FF0000")
 
     def cmd_list_contents(self, args):
         self.print_log_line("[+] Interrogating active directory track indices...", "#00E5FF")
@@ -241,24 +427,131 @@ class ClembergCoreApp:
                 item_type = "DIR" if os.path.isdir(item) else "FILE"
                 self.print_log_line(f"    {item:<30} {item_type:<10}", "white")
         except Exception as e:
-            self.print_log_line(f"[-] Index scan failed: {e}", "#00E5FF")
+            self.print_log_line(f"[-] Index scan failed: {e}", "#FF0000")
 
     def cmd_print_working_area(self, args):
         try:
             self.print_log_line(f"[AREA] Active Path: {os.getcwd()}", "white")
         except Exception as e:
-            self.print_log_line(f"[-] Path query failed: {e}", "#00E5FF")
+            self.print_log_line(f"[-] Path query failed: {e}", "#FF0000")
 
     def cmd_change_working_area(self, args):
         if not args:
-            self.print_log_line("[-] Target area missing. Usage: cwa [path / ..]", "#00E5FF")
+            self.print_log_line("[-] Target area missing. Usage: cwa [path / .. / -]", "#FF0000")
             return
-        target = args[0]
+        target = " ".join(args).strip().strip('"').strip("'")
+        current_dir = os.getcwd()
+        
+        if target == "-":
+            if not self.prev_dir or not os.path.isdir(self.prev_dir):
+                self.print_log_line("[-] No previous working area recorded.", "#FF0000")
+                return
+            target = self.prev_dir
+
         try:
             os.chdir(target)
+            self.prev_dir = current_dir
             self.print_log_line(f"[SUCCESS] Context shifted. New Path: {os.getcwd()}", "#00E5FF")
         except Exception as e:
-            self.print_log_line(f"[-] Navigation aborted. Sector unreachable: {e}", "#00E5FF")
+            self.print_log_line(f"[-] Navigation aborted. Sector unreachable: {e}", "#FF0000")
+
+    def cmd_show_contents(self, args):
+        if not args:
+            self.print_log_line("[-] File asset missing. Usage: sc [filename]", "#FF0000")
+            return
+        target = " ".join(args).strip().strip('"').strip("'")
+        if not os.path.exists(target):
+            self.print_log_line(f"[-] File not found: '{target}'", "#FF0000")
+            return
+        if os.path.isdir(target):
+            self.print_log_line(f"[-] Cannot show contents of '{target}': is a directory.", "#FF0000")
+            return
+        try:
+            with open(target, 'r', encoding='utf-8') as f:
+                content = f.read()
+            self.print_log_line(f"[SC] --- {target} ---", "#00E5FF")
+            if content:
+                for line in content.splitlines():
+                    self.print_log_line(line, "white")
+            else:
+                self.print_log_line("    [File Empty]", "white")
+            self.print_log_line(f"[END] {'-'*30}", "#002FB3")
+        except UnicodeDecodeError:
+            self.print_log_line(f"[-] Cannot display '{target}': binary or non-UTF-8 file.", "#FF0000")
+        except Exception as e:
+            self.print_log_line(f"[-] Read failed: {e}", "#FF0000")
+
+    def cmd_edit_contents(self, args):
+        if not args:
+            self.print_log_line("[-] File asset label required. Usage: ec [filename.txt]", "#FF0000")
+            return
+        target = " ".join(args).strip().strip('"').strip("'")
+        if os.path.isdir(target):
+            self.print_log_line(f"[-] Cannot edit '{target}': is a directory.", "#FF0000")
+            return
+
+        content = ""
+        is_new = not os.path.exists(target)
+        if not is_new:
+            try:
+                with open(target, 'r', encoding='utf-8') as f:
+                    content = f.read()
+            except UnicodeDecodeError:
+                self.print_log_line(f"[-] Cannot open '{target}': binary or non-UTF-8 file.", "#FF0000")
+                return
+            except Exception as e:
+                self.print_log_line(f"[-] Failed to open '{target}': {e}", "#FF0000")
+                return
+
+        self.in_ec = True
+        self.ec_file = target
+        self.ec_header.config(text=f"  CLEMBERG EC v1.0   │   File: {target}" + (" [NEW]" if is_new else ""))
+        self.ec_status.config(
+            text="  [New file - Ctrl+S to save, Ctrl+X to exit]" if is_new else "  [Loaded - Ctrl+S to save, Ctrl+X to exit]",
+            fg="#00E5FF"
+        )
+        
+        self.ec_editor.delete("1.0", tk.END)
+        self.ec_editor.insert("1.0", content)
+        self.ec_editor.edit_reset()
+        
+        self.output_zone.pack_forget()
+        self.input_frame.pack_forget()
+        self.bottom_divider.pack_forget()
+        self.ec_frame.pack(expand=True, fill="both")
+        self.ec_editor.focus_set()
+
+    def ec_save(self, event=None):
+        if not self.in_ec or not self.ec_file:
+            return "break"
+        try:
+            text = self.ec_editor.get("1.0", "end-1c")
+            with open(self.ec_file, 'w', encoding='utf-8') as f:
+                f.write(text)
+            line_count = len(text.splitlines()) if text else 0
+            self.ec_status.config(
+                text=f"  [SAVED] Wrote {line_count} line(s) to '{self.ec_file}'.",
+                fg="#11FF00"
+            )
+        except Exception as e:
+            self.ec_status.config(text=f"  [ERROR] Save failed: {e}", fg="#FF0000")
+        return "break"
+
+    def ec_exit(self, event=None):
+        if not self.in_ec:
+            return "break"
+        closed_file = self.ec_file
+        self.in_ec = False
+        self.ec_file = None
+        
+        self.ec_frame.pack_forget()
+        self.input_frame.pack(side="bottom", fill="x")
+        self.bottom_divider.pack(side="bottom", fill="x")
+        self.output_zone.pack(expand=True, fill="both")
+        
+        self.print_log_line(f"[EC] Closed editor for '{closed_file}'.", "#00E5FF")
+        self.entry.focus_set()
+        return "break"
 
     def cmd_make_folder(self, args):
         if not args:
@@ -268,7 +561,7 @@ class ClembergCoreApp:
             os.mkdir(args[0])
             self.print_log_line(f"[SUCCESS] Directory partition '{args[0]}' provisioned.", "#00E5FF")
         except Exception as e:
-            self.print_log_line(f"[-] Allocation failure: {e}", "#00E5FF")
+            self.print_log_line(f"[-] Allocation failure: {e}", "#FF0000")
 
     def cmd_make_file(self, args):
         if not args:
@@ -279,11 +572,11 @@ class ClembergCoreApp:
                 pass
             self.print_log_line(f"[SUCCESS] Blank asset sector '{args[0]}' written to disk.", "#00E5FF")
         except Exception as e:
-            self.print_log_line(f"[-] Storage write failure: {e}", "#00E5FF")
+            self.print_log_line(f"[-] Storage write failure: {e}", "#FF0000")
 
     def cmd_purge_sector(self, args):
         if not args:
-            self.print_log_line("[-] Purge target missing. Usage: rm [name]", "#00E5FF")
+            self.print_log_line("[-] Purge target missing. Usage: rm [name]", "#FF0000")
             return
         target = args[0]
         try:
@@ -294,20 +587,37 @@ class ClembergCoreApp:
                 os.remove(target)
                 self.print_log_line(f"[SUCCESS] File asset '{target}' completely cleared from disk.", "#00E5FF")
         except Exception as e:
-            self.print_log_line(f"[-] Deletion sequence aborted: {e}", "#00E5FF")
+            self.print_log_line(f"[-] Deletion sequence aborted: {e}", "#FF0000")
 
     def cmd_lock(self, args):
         self.print_log_line("[INIT] Spawning ephemeral cryptographic matrix...", "#00E5FF")
-        self.print_log_line("[SUCCESS] Data wrapped securely inside five-part JWE token container.", "#00E5FF")
+        self.print_log_line("[SUCCESS] Data wrapped securely inside five-part JWE token container.", "#11FF00")
 
     def cmd_unlock(self, args):
         self.print_log_line("[INIT] Reading target token verification tags...", "#00E5FF")
-        self.print_log_line("[SUCCESS] Decryption matrix clear. Integrity authentic.", "#00E5FF")
+        self.print_log_line("[SUCCESS] Decryption matrix clear. Integrity authentic.", "#11FF00")
 
     def cmd_clear_screen(self, args):
         self.output_zone.config(state="normal")
         self.output_zone.delete("1.0", tk.END)
         self.output_zone.config(state="disabled")
+
+    def cmd_toggle_mode(self, args):
+        self.is_fullscreen = not self.is_fullscreen
+        if self.is_fullscreen:
+            self.root.overrideredirect(True)
+            self.root.geometry(f"{self.screen_width}x{self.screen_height}+0+0")
+            self.print_log_line("[MODE] Switched to borderless fullscreen.", "#00E5FF")
+        else:
+            w, h = 900, 600
+            x = (self.screen_width - w) // 2
+            y = (self.screen_height - h) // 2
+            self.root.overrideredirect(False)
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+            self.root.resizable(True, True)
+            self.print_log_line("[MODE] Switched to windowed (900x600).", "#00E5FF")
+        
+        self.root.after(50, self.entry.focus_set)
 
     def run(self):
         self.root.mainloop()
