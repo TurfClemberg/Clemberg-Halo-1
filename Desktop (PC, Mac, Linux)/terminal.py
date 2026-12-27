@@ -1,6 +1,8 @@
 import tkinter as tk
-from tkinter import font, messagebox
+from tkinter import font
 import os
+import sys
+import subprocess
 import time
 import json
 import py_compile
@@ -8,7 +10,7 @@ import shutil
 import threading
 import urllib.request
 
-VERSION = "2.0"
+VERSION = "2.2"
 VERSION_URL = "https://raw.githubusercontent.com/TurfClemberg/Clemberg-Halo-1/main/version.json"
 
 
@@ -21,7 +23,8 @@ def parse_ver(v):
 class ClembergCoreApp:
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title(f"Clemberg Modulable v{VERSION}")
+        self.version = VERSION
+        self.root.title(f"Clemberg Modulable v{self.version}")
         
         # --- THE MASTER STYLING ---
         self.root.overrideredirect(True)
@@ -38,6 +41,7 @@ class ClembergCoreApp:
         self.prev_dir = os.getcwd()
         self.in_ec = False
         self.ec_file = None
+        self.pending_update = None  # Holds (remote_ver, download_url) while waiting for y/n
         
         self.terminal_font = font.Font(family="Courier", size=13, weight="bold")
         self.logo_font = font.Font(family="Courier", size=48, weight="bold")
@@ -49,7 +53,7 @@ class ClembergCoreApp:
         
         self.title_label = tk.Label(
             self.status_frame, 
-            text=f"CLEMBERG MODULABLE v{VERSION}", 
+            text=f"CLEMBERG MODULABLE v{self.version}", 
             fg="#00E5FF", 
             bg="black", 
             font=self.terminal_font
@@ -291,7 +295,13 @@ class ClembergCoreApp:
         # Run silent background update check shortly after boot
         self.root.after(1500, lambda: self.start_update_check(silent=True))
 
-    # --- AUTO-UPDATER ---
+    # --- INLINE TUI AUTO-UPDATER ---
+    def _set_version_display(self, new_ver):
+        """Updates the top-left status bar and window title immediately."""
+        self.version = str(new_ver).strip()
+        self.root.title(f"Clemberg Modulable v{self.version}")
+        self.title_label.config(text=f"CLEMBERG MODULABLE v{self.version}")
+
     def start_update_check(self, silent=False):
         threading.Thread(
             target=self._check_update_worker,
@@ -301,9 +311,10 @@ class ClembergCoreApp:
 
     def _check_update_worker(self, silent):
         try:
+            bust = f"?t={int(time.time())}"
             req = urllib.request.Request(
-                VERSION_URL,
-                headers={"User-Agent": f"ClembergCore/{VERSION}"}
+                VERSION_URL + bust,
+                headers={"User-Agent": f"ClembergCore/{self.version}", "Cache-Control": "no-cache"}
             )
             with urllib.request.urlopen(req, timeout=4) as res:
                 data = json.loads(res.read().decode("utf-8"))
@@ -318,55 +329,49 @@ class ClembergCoreApp:
                 )
             return
 
-        remote_ver = str(data.get("version", VERSION)).strip()
+        remote_ver = str(data.get("version", self.version)).strip()
         download_url = data.get("desktop_url", "").strip()
 
-        if parse_ver(remote_ver) <= parse_ver(VERSION) or not download_url:
+        if parse_ver(remote_ver) <= parse_ver(self.version) or not download_url:
             if not silent:
                 self.root.after(
                     0,
                     lambda: self.print_log_line(
-                        f"[UPDATE] Already on the latest version (v{VERSION}).",
+                        f"[UPDATE] Already on the latest version (v{self.version}).",
                         "#11FF00"
                     )
                 )
             return
 
-        self.root.after(0, lambda: self._prompt_update(remote_ver, download_url))
+        self.root.after(0, lambda: self._show_update_tui(remote_ver, download_url))
 
-    def _prompt_update(self, remote_ver, download_url):
+    def _show_update_tui(self, remote_ver, download_url):
         if self.is_boot_state:
             self.transition_to_terminal()
-        self.print_log_line(
-            f"[UPDATE] New version available: v{remote_ver} (current: v{VERSION})",
-            "#00E5FF"
-        )
-        install = messagebox.askyesno(
-            "Clemberg Update Available",
-            f"A new version of terminal.py is available.\n\n"
-            f"Current: v{VERSION}\n"
-            f"Latest:  v{remote_ver}\n\n"
-            f"Download and install now?\n"
-            f"(Your current script will be backed up as terminal.py.bak)"
-        )
-        if install:
-            self.print_log_line("[UPDATE] Downloading update...", "#00E5FF")
-            threading.Thread(
-                target=self._download_and_apply_update,
-                args=(remote_ver, download_url),
-                daemon=True
-            ).start()
-        else:
-            self.print_log_line("[UPDATE] Update skipped. Run 'update' anytime to install.", "white")
+
+        self.pending_update = (remote_ver, download_url)
+        border = "─" * 52
+        self.print_log_line("", "white")
+        self.print_log_line(f"┌{border}┐", "#00E5FF")
+        self.print_log_line(f"│  {'CLEMBERG UPDATE AVAILABLE':<48}  │", "#00E5FF")
+        self.print_log_line(f"├{border}┤", "#002FB3")
+        self.print_log_line(f"│  Current Version : v{self.version:<29}  │", "white")
+        self.print_log_line(f"│  Latest Version  : v{remote_ver:<29}  │", "#11FF00")
+        self.print_log_line(f"│  Backup File     : terminal.py.bak                 │", "white")
+        self.print_log_line(f"├{border}┤", "#002FB3")
+        self.print_log_line(f"│  Install now & auto-restart?  [ y / n ]            │", "#00E5FF")
+        self.print_log_line(f"└{border}┘", "#00E5FF")
+        self.entry.focus_set()
 
     def _download_and_apply_update(self, remote_ver, download_url):
         script_path = os.path.abspath(__file__)
         tmp_path = script_path + ".tmp"
         bak_path = script_path + ".bak"
         try:
+            bust = f"?t={int(time.time())}"
             req = urllib.request.Request(
-                download_url,
-                headers={"User-Agent": f"ClembergCore/{VERSION}"}
+                download_url + bust,
+                headers={"User-Agent": f"ClembergCore/{self.version}", "Cache-Control": "no-cache"}
             )
             with urllib.request.urlopen(req, timeout=10) as res:
                 new_code = res.read()
@@ -379,13 +384,15 @@ class ClembergCoreApp:
             shutil.copy2(script_path, bak_path)
             os.replace(tmp_path, script_path)
 
-            self.root.after(
-                0,
-                lambda: self.print_log_line(
-                    f"[SUCCESS] Updated to v{remote_ver}! Restart terminal.py to load it.",
+            def _finish():
+                self._set_version_display(remote_ver)
+                self.print_log_line(
+                    f"[SUCCESS] Updated to v{remote_ver}! Restarting in 1s...",
                     "#11FF00"
                 )
-            )
+                self.root.after(1000, self._restart_app)
+
+            self.root.after(0, _finish)
         except Exception as e:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
@@ -397,8 +404,13 @@ class ClembergCoreApp:
                 )
             )
 
+    def _restart_app(self):
+        script_path = os.path.abspath(__file__)
+        subprocess.Popen([sys.executable, script_path])
+        self.root.destroy()
+
     def cmd_update(self, args):
-        self.print_log_line(f"[UPDATE] Checking for updates (current: v{VERSION})...", "#00E5FF")
+        self.print_log_line(f"[UPDATE] Checking for updates (current: v{self.version})...", "#00E5FF")
         self.start_update_check(silent=False)
 
     # --- UI & CORE ---
@@ -488,8 +500,29 @@ class ClembergCoreApp:
 
         raw_string = self.entry.get()
         self.entry.delete(0, tk.END)
+        cleaned = raw_string.strip()
+
+        # Handle inline TUI update confirmation
+        if self.pending_update:
+            answer = cleaned.lower()
+            remote_ver, download_url = self.pending_update
+            self.print_log_line(f"> {raw_string}", "white")
+            if answer in ("y", "yes"):
+                self.pending_update = None
+                self.print_log_line(f"[UPDATE] Downloading v{remote_ver}...", "#00E5FF")
+                threading.Thread(
+                    target=self._download_and_apply_update,
+                    args=(remote_ver, download_url),
+                    daemon=True
+                ).start()
+            elif answer in ("n", "no"):
+                self.pending_update = None
+                self.print_log_line("[UPDATE] Update skipped. Run 'update' anytime to install.", "white")
+            else:
+                self.print_log_line("[-] Please type 'y' to install or 'n' to skip.", "#FF0000")
+            return
         
-        words = raw_string.strip().split()
+        words = cleaned.split()
         if not words:
             return
             
