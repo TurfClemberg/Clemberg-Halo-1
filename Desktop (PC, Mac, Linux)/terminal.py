@@ -1,12 +1,27 @@
 import tkinter as tk
-from tkinter import font
+from tkinter import font, messagebox
 import os
 import time
+import json
+import py_compile
+import shutil
+import threading
+import urllib.request
+
+VERSION = "2.0"
+VERSION_URL = "https://raw.githubusercontent.com/TurfClemberg/Clemberg-Halo-1/main/version.json"
+
+
+def parse_ver(v):
+    """Converts a version string like '2.0' or '2.2.0' into a comparable tuple."""
+    parts = [int(x) for x in str(v).strip().split(".") if x.isdigit()]
+    return tuple(parts)
+
 
 class ClembergCoreApp:
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title("Clemberg Modulable v2.0")
+        self.root.title(f"Clemberg Modulable v{VERSION}")
         
         # --- THE MASTER STYLING ---
         self.root.overrideredirect(True)
@@ -34,7 +49,7 @@ class ClembergCoreApp:
         
         self.title_label = tk.Label(
             self.status_frame, 
-            text="CLEMBERG MODULABLE v2.0", 
+            text=f"CLEMBERG MODULABLE v{VERSION}", 
             fg="#00E5FF", 
             bg="black", 
             font=self.terminal_font
@@ -179,6 +194,7 @@ class ClembergCoreApp:
             "unlock":               self.cmd_unlock,
             "clear":                self.cmd_clear_screen,
             "toggle":               self.cmd_toggle_mode,
+            "update":               self.cmd_update,
             "help":                 self.cmd_help,
             
             "lc":                   self.cmd_list_contents,
@@ -192,6 +208,7 @@ class ClembergCoreApp:
             "lk":                   self.cmd_lock,
             "unlk":                 self.cmd_unlock,
             "cls":                  self.cmd_clear_screen,
+            "upd":                  self.cmd_update,
             "h":                    self.cmd_help
         }
 
@@ -256,6 +273,11 @@ class ClembergCoreApp:
                 "syntax": "toggle",
                 "desc": "Switches between borderless fullscreen and windowed mode (900x600)."
             },
+            "update": {
+                "aliases": "upd",
+                "syntax": "update | upd",
+                "desc": "Checks GitHub for a newer terminal.py release and installs it."
+            },
             "help": {
                 "aliases": "h",
                 "syntax": "help [command] | h [command]",
@@ -266,6 +288,120 @@ class ClembergCoreApp:
         self.is_boot_state = True
         self.update_live_clock()
 
+        # Run silent background update check shortly after boot
+        self.root.after(1500, lambda: self.start_update_check(silent=True))
+
+    # --- AUTO-UPDATER ---
+    def start_update_check(self, silent=False):
+        threading.Thread(
+            target=self._check_update_worker,
+            args=(silent,),
+            daemon=True
+        ).start()
+
+    def _check_update_worker(self, silent):
+        try:
+            req = urllib.request.Request(
+                VERSION_URL,
+                headers={"User-Agent": f"ClembergCore/{VERSION}"}
+            )
+            with urllib.request.urlopen(req, timeout=4) as res:
+                data = json.loads(res.read().decode("utf-8"))
+        except Exception as e:
+            if not silent:
+                self.root.after(
+                    0,
+                    lambda err=e: self.print_log_line(
+                        f"[-] Update check failed (offline or invalid URL): {err}",
+                        "#FF0000"
+                    )
+                )
+            return
+
+        remote_ver = str(data.get("version", VERSION)).strip()
+        download_url = data.get("desktop_url", "").strip()
+
+        if parse_ver(remote_ver) <= parse_ver(VERSION) or not download_url:
+            if not silent:
+                self.root.after(
+                    0,
+                    lambda: self.print_log_line(
+                        f"[UPDATE] Already on the latest version (v{VERSION}).",
+                        "#11FF00"
+                    )
+                )
+            return
+
+        self.root.after(0, lambda: self._prompt_update(remote_ver, download_url))
+
+    def _prompt_update(self, remote_ver, download_url):
+        if self.is_boot_state:
+            self.transition_to_terminal()
+        self.print_log_line(
+            f"[UPDATE] New version available: v{remote_ver} (current: v{VERSION})",
+            "#00E5FF"
+        )
+        install = messagebox.askyesno(
+            "Clemberg Update Available",
+            f"A new version of terminal.py is available.\n\n"
+            f"Current: v{VERSION}\n"
+            f"Latest:  v{remote_ver}\n\n"
+            f"Download and install now?\n"
+            f"(Your current script will be backed up as terminal.py.bak)"
+        )
+        if install:
+            self.print_log_line("[UPDATE] Downloading update...", "#00E5FF")
+            threading.Thread(
+                target=self._download_and_apply_update,
+                args=(remote_ver, download_url),
+                daemon=True
+            ).start()
+        else:
+            self.print_log_line("[UPDATE] Update skipped. Run 'update' anytime to install.", "white")
+
+    def _download_and_apply_update(self, remote_ver, download_url):
+        script_path = os.path.abspath(__file__)
+        tmp_path = script_path + ".tmp"
+        bak_path = script_path + ".bak"
+        try:
+            req = urllib.request.Request(
+                download_url,
+                headers={"User-Agent": f"ClembergCore/{VERSION}"}
+            )
+            with urllib.request.urlopen(req, timeout=10) as res:
+                new_code = res.read()
+            with open(tmp_path, "wb") as f:
+                f.write(new_code)
+
+            # Ensure downloaded file is valid Python before replacing
+            py_compile.compile(tmp_path, doraise=True)
+
+            shutil.copy2(script_path, bak_path)
+            os.replace(tmp_path, script_path)
+
+            self.root.after(
+                0,
+                lambda: self.print_log_line(
+                    f"[SUCCESS] Updated to v{remote_ver}! Restart terminal.py to load it.",
+                    "#11FF00"
+                )
+            )
+        except Exception as e:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            self.root.after(
+                0,
+                lambda err=e: self.print_log_line(
+                    f"[-] Update failed; original file kept safe: {err}",
+                    "#FF0000"
+                )
+            )
+
+    def cmd_update(self, args):
+        self.print_log_line(f"[UPDATE] Checking for updates (current: v{VERSION})...", "#00E5FF")
+        self.start_update_check(silent=False)
+
+    # --- UI & CORE ---
     def handle_escape(self, event=None):
         if self.in_ec:
             self.ec_exit()

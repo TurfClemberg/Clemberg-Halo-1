@@ -1,0 +1,9 @@
+Day 1 (22 December, 2026):
+- Added toggle mode, helping toggle between fullscreen and windowed.
+- Added new commands:
+	1. cwa (change working directory, mod, bash = cd): Added spacing includer of file and folder names, for cwa function.
+	2. sc (show contents, bash = cat): Shows content of files, especially .txt files.
+	3. ec (edit contents, bash = nano/neovim/vim): Helps make new files (.txt) or edit already existing ones with a simple save,  	   exit, undo, redo function.
+Day 2 (23 December, 2026):
+- Still working...
+- New text
