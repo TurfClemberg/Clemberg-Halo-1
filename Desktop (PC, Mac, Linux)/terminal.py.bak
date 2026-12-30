@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import font
 import os
 import sys
+import subprocess
 import time
 import json
 import py_compile
@@ -22,7 +23,8 @@ def parse_ver(v):
 class ClembergCoreApp:
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title(f"Clemberg Modulable v{VERSION}")
+        self.version = VERSION
+        self.root.title(f"Clemberg Modulable v{self.version}")
         
         # --- THE MASTER STYLING ---
         self.root.overrideredirect(True)
@@ -51,7 +53,7 @@ class ClembergCoreApp:
         
         self.title_label = tk.Label(
             self.status_frame, 
-            text=f"CLEMBERG MODULABLE v{VERSION}", 
+            text=f"CLEMBERG MODULABLE v{self.version}", 
             fg="#00E5FF", 
             bg="black", 
             font=self.terminal_font
@@ -294,6 +296,12 @@ class ClembergCoreApp:
         self.root.after(1500, lambda: self.start_update_check(silent=True))
 
     # --- INLINE TUI AUTO-UPDATER ---
+    def _set_version_display(self, new_ver):
+        """Updates the top-left status bar and window title immediately."""
+        self.version = str(new_ver).strip()
+        self.root.title(f"Clemberg Modulable v{self.version}")
+        self.title_label.config(text=f"CLEMBERG MODULABLE v{self.version}")
+
     def start_update_check(self, silent=False):
         threading.Thread(
             target=self._check_update_worker,
@@ -306,7 +314,7 @@ class ClembergCoreApp:
             bust = f"?t={int(time.time())}"
             req = urllib.request.Request(
                 VERSION_URL + bust,
-                headers={"User-Agent": f"ClembergCore/{VERSION}", "Cache-Control": "no-cache"}
+                headers={"User-Agent": f"ClembergCore/{self.version}", "Cache-Control": "no-cache"}
             )
             with urllib.request.urlopen(req, timeout=4) as res:
                 data = json.loads(res.read().decode("utf-8"))
@@ -321,15 +329,15 @@ class ClembergCoreApp:
                 )
             return
 
-        remote_ver = str(data.get("version", VERSION)).strip()
+        remote_ver = str(data.get("version", self.version)).strip()
         download_url = data.get("desktop_url", "").strip()
 
-        if parse_ver(remote_ver) <= parse_ver(VERSION) or not download_url:
+        if parse_ver(remote_ver) <= parse_ver(self.version) or not download_url:
             if not silent:
                 self.root.after(
                     0,
                     lambda: self.print_log_line(
-                        f"[UPDATE] Already on the latest version (v{VERSION}).",
+                        f"[UPDATE] Already on the latest version (v{self.version}).",
                         "#11FF00"
                     )
                 )
@@ -347,7 +355,7 @@ class ClembergCoreApp:
         self.print_log_line(f"┌{border}┐", "#00E5FF")
         self.print_log_line(f"│  {'CLEMBERG UPDATE AVAILABLE':<48}  │", "#00E5FF")
         self.print_log_line(f"├{border}┤", "#002FB3")
-        self.print_log_line(f"│  Current Version : v{VERSION:<29}  │", "white")
+        self.print_log_line(f"│  Current Version : v{self.version:<29}  │", "white")
         self.print_log_line(f"│  Latest Version  : v{remote_ver:<29}  │", "#11FF00")
         self.print_log_line(f"│  Backup File     : terminal.py.bak                 │", "white")
         self.print_log_line(f"├{border}┤", "#002FB3")
@@ -363,7 +371,7 @@ class ClembergCoreApp:
             bust = f"?t={int(time.time())}"
             req = urllib.request.Request(
                 download_url + bust,
-                headers={"User-Agent": f"ClembergCore/{VERSION}", "Cache-Control": "no-cache"}
+                headers={"User-Agent": f"ClembergCore/{self.version}", "Cache-Control": "no-cache"}
             )
             with urllib.request.urlopen(req, timeout=10) as res:
                 new_code = res.read()
@@ -376,14 +384,15 @@ class ClembergCoreApp:
             shutil.copy2(script_path, bak_path)
             os.replace(tmp_path, script_path)
 
-            self.root.after(
-                0,
-                lambda: self.print_log_line(
+            def _finish():
+                self._set_version_display(remote_ver)
+                self.print_log_line(
                     f"[SUCCESS] Updated to v{remote_ver}! Restarting in 1s...",
                     "#11FF00"
                 )
-            )
-            self.root.after(1000, self._restart_app)
+                self.root.after(1000, self._restart_app)
+
+            self.root.after(0, _finish)
         except Exception as e:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
@@ -396,11 +405,12 @@ class ClembergCoreApp:
             )
 
     def _restart_app(self):
+        script_path = os.path.abspath(__file__)
+        subprocess.Popen([sys.executable, script_path])
         self.root.destroy()
-        os.execv(sys.executable, [sys.executable] + sys.argv)
 
     def cmd_update(self, args):
-        self.print_log_line(f"[UPDATE] Checking for updates (current: v{VERSION})...", "#00E5FF")
+        self.print_log_line(f"[UPDATE] Checking for updates (current: v{self.version})...", "#00E5FF")
         self.start_update_check(silent=False)
 
     # --- UI & CORE ---
